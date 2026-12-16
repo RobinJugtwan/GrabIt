@@ -254,6 +254,34 @@
             </span>
             <span class="text-emerald-500 font-semibold">Online</span>
           </div>
+          <div class="flex items-center justify-between p-3 rounded-xl input-surface border text-xs">
+            <span class="text-[var(--text-muted)]">Anti-Block Mode</span>
+            <span id="cookieStatusBadge" class="font-semibold text-amber-500">Checking...</span>
+          </div>
+        </div>
+
+        <!-- Free Anti-Block Cookies Card -->
+        <div class="card-surface border rounded-2xl p-5 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">🍪 Free Anti-Block (Cookies)</h3>
+            <button onclick="clearSessionCookies()" id="btnClearCookies" class="hidden text-[11px] text-rose-500 hover:underline">Clear</button>
+          </div>
+          <p class="text-[11px] text-[var(--text-muted)] leading-relaxed">
+            100% free fix if YouTube or Instagram blocks cloud downloads. Export from a secondary account via <span class="text-[var(--text-main)] font-medium">Get cookies.txt LOCALLY</span> and load it here (kept only in this browser tab).
+          </p>
+          <input id="cookieFileInput" type="file" accept=".txt" class="hidden" onchange="handleCookieFileUpload(event)">
+          <div class="flex gap-2">
+            <button onclick="document.getElementById('cookieFileInput').click()" class="flex-1 py-2 px-3 rounded-xl input-surface border hover:border-rose-500 text-xs font-medium transition-colors">
+              📁 Upload cookies.txt
+            </button>
+            <button onclick="toggleCookiePaste()" class="py-2 px-3 rounded-xl input-surface border hover:border-rose-500 text-xs font-medium transition-colors">
+              📋 Paste
+            </button>
+          </div>
+          <div id="cookiePasteBox" class="hidden space-y-2">
+            <textarea id="cookieTextarea" rows="3" placeholder="# Netscape HTTP Cookie File..." class="w-full p-2.5 rounded-xl input-surface border text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-rose-500"></textarea>
+            <button onclick="savePastedCookies()" class="w-full py-1.5 rounded-lg accent-btn text-xs font-semibold">Save Session Cookies</button>
+          </div>
         </div>
 
         <div class="card-surface border rounded-2xl p-5 shadow-sm space-y-3">
@@ -472,8 +500,110 @@
     }
 
     function showError(msg) {
-      document.getElementById('errorMessage').innerText = msg;
+      let displayMsg = msg;
+      if (/sign in|not a bot|429|cookies|empty media response/i.test(msg)) {
+        displayMsg += " — Tip: Load a free cookies.txt in the 'Free Anti-Block (Cookies)' box on the right, or host via your Home IP (Cloudflare Tunnel).";
+      }
+      document.getElementById('errorMessage').innerText = displayMsg;
       document.getElementById('errorBanner').classList.remove('hidden');
+    }
+
+    // Session Cookies (100% Free Anti-Block)
+    let hasServerCookies = false;
+
+    function getSessionCookies() {
+      return sessionStorage.getItem('grabit_cookies') || '';
+    }
+
+    function updateCookieBadge() {
+      const badge = document.getElementById('cookieStatusBadge');
+      const clearBtn = document.getElementById('btnClearCookies');
+      const sessionCookies = getSessionCookies();
+
+      if (sessionCookies) {
+        badge.innerText = "Session Cookies Active";
+        badge.className = "font-semibold text-emerald-500";
+        clearBtn.classList.remove('hidden');
+      } else if (hasServerCookies) {
+        badge.innerText = "Server Cookies Active";
+        badge.className = "font-semibold text-emerald-500";
+        clearBtn.classList.add('hidden');
+      } else {
+        badge.innerText = "Home IP / No Cookies";
+        badge.className = "font-semibold text-amber-500";
+        clearBtn.classList.add('hidden');
+      }
+    }
+
+    async function refreshEngineStatus() {
+      try {
+        const res = await fetch('/api/status');
+        if (res.ok) {
+          const data = await res.json();
+          hasServerCookies = Boolean(data.has_server_cookies);
+        }
+      } catch (e) {}
+      updateCookieBadge();
+    }
+    refreshEngineStatus();
+
+    function handleCookieFileUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        sessionStorage.setItem('grabit_cookies', e.target.result);
+        updateCookieBadge();
+        document.getElementById('errorBanner').classList.add('hidden');
+      };
+      reader.readAsText(file);
+    }
+
+    function toggleCookiePaste() {
+      const box = document.getElementById('cookiePasteBox');
+      box.classList.toggle('hidden');
+      if (!box.classList.contains('hidden')) {
+        document.getElementById('cookieTextarea').value = getSessionCookies();
+      }
+    }
+
+    function savePastedCookies() {
+      const val = document.getElementById('cookieTextarea').value.trim();
+      if (!val) {
+        clearSessionCookies();
+        return;
+      }
+      sessionStorage.setItem('grabit_cookies', val);
+      document.getElementById('cookiePasteBox').classList.add('hidden');
+      document.getElementById('errorBanner').classList.add('hidden');
+      updateCookieBadge();
+    }
+
+    function clearSessionCookies() {
+      sessionStorage.removeItem('grabit_cookies');
+      document.getElementById('cookieTextarea').value = '';
+      document.getElementById('cookieFileInput').value = '';
+      updateCookieBadge();
+    }
+
+    function submitPostDownload(url, quality, codec = 'mp4', subs = 'none') {
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = '/api/download';
+      form.style.display = 'none';
+
+      const fields = { url, quality, codec, subs, cookies: getSessionCookies() };
+      Object.entries(fields).forEach(([key, value]) => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = key;
+        input.value = value;
+        form.appendChild(input);
+      });
+
+      document.body.appendChild(form);
+      form.submit();
+      document.body.removeChild(form);
     }
 
     // Real API Call: Fetch Info
@@ -494,7 +624,7 @@
         const res = await fetch("/api/info", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url })
+          body: JSON.stringify({ url, cookies: getSessionCookies() || null })
         });
 
         const json = await res.json();
@@ -536,18 +666,13 @@
       const codec = document.getElementById('optCodec').value;
       const subs = document.getElementById('optSubs').value;
 
-      const downloadUrl = `/api/download?url=${encodeURIComponent(url)}&quality=${quality}&codec=${codec}&subs=${subs}`;
-
       const dlLoader = document.getElementById('dlLoader');
       const dlText = document.getElementById('dlText');
       dlLoader.classList.remove('hidden');
       dlText.innerText = "Processing...";
 
-      // Trigger native browser file download
-      const iframe = document.createElement('iframe');
-      iframe.style.display = 'none';
-      iframe.src = downloadUrl;
-      document.body.appendChild(iframe);
+      // Trigger native browser file download via POST form (keeps cookies out of URLs)
+      submitPostDownload(url, quality, codec, subs);
 
       saveHistory({
         id: Date.now(),
@@ -581,7 +706,7 @@
         const res = await fetch("/api/batch-info", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ urls })
+          body: JSON.stringify({ urls, cookies: getSessionCookies() || null })
         });
         const json = await res.json();
 
@@ -589,18 +714,31 @@
         container.innerHTML = '';
 
         json.results.forEach(r => {
-          const item = r.data || { title: r.url, uploader: "Unknown" };
+          const item = r.data || { title: r.url, uploader: r.error || "Unknown" };
           const row = document.createElement('div');
-          row.className = "p-3 rounded-xl input-surface border flex items-center justify-between text-xs";
-          row.innerHTML = `
-            <div class="truncate max-w-md">
-              <div class="font-bold truncate">${item.title}</div>
-              <div class="text-[10px] text-[var(--text-muted)]">${item.uploader}</div>
-            </div>
-            <a href="/api/download?url=${encodeURIComponent(r.url)}&quality=best" class="accent-btn px-3 py-1.5 rounded-lg font-semibold text-xs">
-              ⬇ Download
-            </a>
-          `;
+          row.className = "p-3 rounded-xl input-surface border flex items-center justify-between gap-3 text-xs";
+
+          const infoDiv = document.createElement('div');
+          infoDiv.className = "truncate max-w-md";
+
+          const titleEl = document.createElement('div');
+          titleEl.className = "font-bold truncate";
+          titleEl.textContent = item.title;
+
+          const subEl = document.createElement('div');
+          subEl.className = "text-[10px] text-[var(--text-muted)] truncate";
+          subEl.textContent = item.uploader;
+
+          infoDiv.appendChild(titleEl);
+          infoDiv.appendChild(subEl);
+
+          const dlBtn = document.createElement('button');
+          dlBtn.className = "accent-btn px-3 py-1.5 rounded-lg font-semibold text-xs shrink-0";
+          dlBtn.textContent = "⬇ Download";
+          dlBtn.onclick = () => submitPostDownload(r.url, 'best');
+
+          row.appendChild(infoDiv);
+          row.appendChild(dlBtn);
           container.appendChild(row);
         });
 
